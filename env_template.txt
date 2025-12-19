@@ -1,0 +1,24 @@
+# Firebase Configuration
+# Get these from Firebase Console
+
+# OpenAI API Key (for AI summarization)
+OPENAI_API_KEY=your_openai_api_key_here
+
+# Google Gemini API Key (alternative to OpenAI)
+GEMINI_API_KEY=your_gemini_api_key_here
+
+# Razorpay Configuration
+RAZORPAY_KEY_ID=your_razorpay_key_id_here
+
+# Stripe Configuration (if using Stripe instead of Razorpay)
+STRIPE_PUBLISHABLE_KEY=your_stripe_publishable_key_here
+
+# AdMob App ID (replace test IDs with real ones)
+ADMOB_APP_ID=ca-app-pub-3940256099942544~3347511713
+
+# AdMob Ad Unit IDs
+ADMOB_INTERSTITIAL_ID=ca-app-pub-3940256099942544/1033173712
+ADMOB_BANNER_ID=ca-app-pub-3940256099942544/6300978111
+ADMOB_NATIVE_ID=ca-app-pub-3940256099942544/2247696110
+ADMOB_REWARDED_ID=ca-app-pub-3940256099942544/5224354917
+
