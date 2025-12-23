@@ -8,7 +8,9 @@ import '../../../core/services/activity_service.dart';
 import '../../../core/models/activity_model.dart';
 
 class DashboardPage extends ConsumerStatefulWidget {
-  const DashboardPage({super.key});
+  final String? successMessage;
+
+  const DashboardPage({super.key, this.successMessage});
 
   @override
   ConsumerState<DashboardPage> createState() => _DashboardPageState();
@@ -24,6 +26,22 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
   void initState() {
     super.initState();
     _loadDashboardData();
+    // Show success message if provided (when navigated from expense form)
+    if (widget.successMessage != null && widget.successMessage!.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        Future.delayed(const Duration(milliseconds: 600), () {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(widget.successMessage!),
+                backgroundColor: Colors.green,
+                duration: const Duration(seconds: 2),
+              ),
+            );
+          }
+        });
+      });
+    }
   }
 
   @override
@@ -33,6 +51,29 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadDashboardData();
     });
+  }
+
+  @override
+  void didUpdateWidget(DashboardPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Reload if success message changed (navigated with arguments)
+    if (widget.successMessage != null && 
+        widget.successMessage != oldWidget.successMessage) {
+      _loadDashboardData();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        Future.delayed(const Duration(milliseconds: 500), () {
+          if (mounted && widget.successMessage != null) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(widget.successMessage!),
+                backgroundColor: Colors.green,
+                duration: const Duration(seconds: 2),
+              ),
+            );
+          }
+        });
+      });
+    }
   }
 
   Future<void> _loadDashboardData() async {
@@ -195,8 +236,41 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                     'Add Expense',
                     Icons.add_circle_outline,
                     AppTheme.secondaryColor,
-                    () {
-                      Navigator.pushNamed(context, '/expense-form');
+                    () async {
+                      // Navigate to expense form and wait for result
+                      debugPrint('Navigating to expense form...');
+                      final result = await Navigator.pushNamed(
+                        context,
+                        '/expense-form',
+                      );
+                      
+                      debugPrint('Received result from expense form: $result');
+                      
+                      // If expense was saved, refresh dashboard and show message
+                      if (result != null && result is Map<String, dynamic>) {
+                        debugPrint('Result is valid map: ${result.toString()}');
+                        if (result['success'] == true) {
+                          debugPrint('Expense saved successfully. Refreshing dashboard...');
+                          // Refresh dashboard data
+                          await _loadDashboardData();
+                          
+                          // Show success message
+                          if (mounted && result['message'] != null) {
+                            debugPrint('Showing success message: ${result['message']}');
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(result['message']),
+                                backgroundColor: Colors.green,
+                                duration: const Duration(seconds: 2),
+                              ),
+                            );
+                          }
+                        }
+                      } else {
+                        debugPrint('No result or invalid result. Refreshing anyway...');
+                        // Just refresh in case something changed
+                        _loadDashboardData();
+                      }
                     },
                   ),
                 ),
@@ -294,13 +368,16 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                               Icon(
                                 Icons.history,
                                 size: 48,
-                                color: theme.colorScheme.onSurface.withOpacity(0.5),
+                                color: theme.colorScheme.onSurface.withOpacity(
+                                  0.5,
+                                ),
                               ),
                               const SizedBox(height: AppTheme.spacing2),
                               Text(
                                 'No recent activity',
                                 style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: theme.colorScheme.onSurface.withOpacity(0.7),
+                                  color: theme.colorScheme.onSurface
+                                      .withOpacity(0.7),
                                 ),
                               ),
                             ],
@@ -317,17 +394,19 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                     itemBuilder: (context, index) {
                       final item = items[index];
                       return Card(
-                        margin: const EdgeInsets.only(bottom: AppTheme.spacing2),
+                        margin: const EdgeInsets.only(
+                          bottom: AppTheme.spacing2,
+                        ),
                         child: ListTile(
                           leading: CircleAvatar(
                             backgroundColor: item['type'] == 'expense'
                                 ? theme.colorScheme.secondaryContainer
                                 : theme.colorScheme.primaryContainer,
                             child: Icon(
-                              item['icon'] as IconData? ?? 
-                              (item['type'] == 'expense'
-                                  ? Icons.receipt
-                                  : Icons.description),
+                              item['icon'] as IconData? ??
+                                  (item['type'] == 'expense'
+                                      ? Icons.receipt
+                                      : Icons.description),
                               color: item['type'] == 'expense'
                                   ? theme.colorScheme.onSecondaryContainer
                                   : theme.colorScheme.onPrimaryContainer,
@@ -347,7 +426,8 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                               Text(
                                 _formatDate(item['date']),
                                 style: theme.textTheme.bodySmall?.copyWith(
-                                  color: theme.colorScheme.onSurface.withOpacity(0.6),
+                                  color: theme.colorScheme.onSurface
+                                      .withOpacity(0.6),
                                 ),
                               ),
                             ],
@@ -359,14 +439,36 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                               color: theme.colorScheme.primary,
                             ),
                           ),
-                          onTap: () {
-                            if (item['type'] == 'document' || 
+                          onTap: () async {
+                            if (item['type'] == 'document' ||
                                 item['type'].toString().contains('scan') ||
                                 item['type'].toString().contains('ocr')) {
                               Navigator.pushNamed(context, '/document-history');
-                            } else if (item['type'] == 'expense' || 
+                            } else if (item['type'] == 'expense' ||
                                 item['type'].toString().contains('expense')) {
-                              Navigator.pushNamed(context, '/expense-form');
+                              // Navigate to expense form and wait for result
+                              final result = await Navigator.pushNamed(
+                                context,
+                                '/expense-form',
+                              );
+                              
+                              // If expense was saved, refresh dashboard
+                              if (result != null && result is Map<String, dynamic>) {
+                                if (result['success'] == true) {
+                                  await _loadDashboardData();
+                                  if (mounted && result['message'] != null) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(result['message']),
+                                        backgroundColor: Colors.green,
+                                        duration: const Duration(seconds: 2),
+                                      ),
+                                    );
+                                  }
+                                }
+                              } else {
+                                _loadDashboardData();
+                              }
                             } else if (item['activityId'] != null) {
                               Navigator.pushNamed(context, '/activity-center');
                             }
@@ -461,7 +563,8 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
             if (amt != null) {
               amount = '₹${amt.toString()}';
             }
-          } else if (activity.outputData != null && activity.outputData!.containsKey('totalAmount')) {
+          } else if (activity.outputData != null &&
+              activity.outputData!.containsKey('totalAmount')) {
             final amt = activity.outputData!['totalAmount'];
             if (amt != null) {
               amount = '₹${amt.toString()}';
@@ -613,4 +716,3 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     }
   }
 }
-

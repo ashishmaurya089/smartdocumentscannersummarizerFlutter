@@ -69,7 +69,12 @@ class MyApp extends ConsumerWidget {
         '/login': (context) => const LoginPage(),
         '/signup': (context) => const SignUpPage(),
         '/forgot-password': (context) => const ForgotPasswordPage(),
-        '/dashboard': (context) => const DashboardPage(),
+        '/dashboard': (context) {
+          final args = ModalRoute.of(context)?.settings.arguments;
+          return DashboardPage(
+            successMessage: args is Map<String, dynamic> ? args['message'] : null,
+          );
+        },
         '/scanner': (context) => const ScannerPage(),
         '/expense-form': (context) {
           final args = ModalRoute.of(context)?.settings.arguments;

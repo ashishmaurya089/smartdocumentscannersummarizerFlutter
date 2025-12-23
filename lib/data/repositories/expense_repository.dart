@@ -23,8 +23,11 @@ class ExpenseRepository {
       }
 
       final expenseData = expense.toJson();
-      if (expenseData['id'] == null || expenseData['id'].toString().isEmpty) {
-        expenseData['id'] = expense.id ?? DateTime.now().millisecondsSinceEpoch.toString();
+      // Ensure ID is always present
+      if (expense.id != null && expense.id!.isNotEmpty) {
+        expenseData['id'] = expense.id;
+      } else if (expenseData['id'] == null || expenseData['id'].toString().isEmpty) {
+        expenseData['id'] = DateTime.now().millisecondsSinceEpoch.toString();
       }
       
       if (FirebaseService.isAuthenticated) {
@@ -81,16 +84,22 @@ class ExpenseRepository {
         throw Exception('User not authenticated');
       }
 
-      final userId = FirebaseService.currentUser!.uid;
-      final docRef = await FirebaseService.firestore
-          .collection(AppConstants.expensesCollection)
-          .add({
-        ...expense.toJson(),
-        'userId': userId,
-        'createdAt': FieldValue.serverTimestamp(),
-      });
+      if (expense.id == null || expense.id!.isEmpty) {
+        throw Exception('Expense ID is required');
+      }
 
-      return docRef.id;
+      final userId = FirebaseService.currentUser!.uid;
+      final expenseData = expense.toJson();
+      expenseData['userId'] = userId;
+      
+      // Use the expense ID as the document ID to prevent duplicates
+      // Use set with merge to update if exists, create if not
+      await FirebaseService.firestore
+          .collection(AppConstants.expensesCollection)
+          .doc(expense.id)
+          .set(expenseData, SetOptions(merge: true));
+
+      return expense.id!;
     } catch (e) {
       throw Exception('Failed to save expense to cloud: $e');
     }
@@ -101,9 +110,26 @@ class ExpenseRepository {
     final List<ExpenseModel> expenses = [];
 
     try {
+      // Ensure Hive boxes are initialized and open
+      try {
+        await HiveHelper.init();
+      } catch (e) {
+        // Already initialized, continue
+      }
+      
+      try {
+        await HiveHelper.openBoxes();
+      } catch (e) {
+        // Continue even if boxes can't be opened
+      }
+
       // Get from local
       if (FirebaseService.isAuthenticated) {
         try {
+          if (!Hive.isBoxOpen(HiveHelper.userBoxName)) {
+            await HiveHelper.openBoxes();
+          }
+          
           if (Hive.isBoxOpen(HiveHelper.userBoxName)) {
             final userBox = HiveHelper.userBox;
             final existingExpensesRaw = userBox.get('expenses', defaultValue: <dynamic>[]);
@@ -122,10 +148,11 @@ class ExpenseRepository {
             for (var expenseData in localExpenses) {
               try {
                 final expense = ExpenseModel.fromJson(expenseData);
-                if (expense.id != null) {
+                if (expense.id != null && expense.id!.isNotEmpty) {
                   expenses.add(expense);
                 }
               } catch (e) {
+                // Skip invalid expenses
                 continue;
               }
             }
@@ -135,16 +162,23 @@ class ExpenseRepository {
         }
       } else {
         try {
-          final guestExpenses = HiveHelper.getGuestExpenses();
-          for (var expenseData in guestExpenses) {
-            try {
-              // getGuestExpenses already returns Map<String, dynamic>
-              final expense = ExpenseModel.fromJson(expenseData);
-              if (expense.id != null) {
-                expenses.add(expense);
+          if (!Hive.isBoxOpen(HiveHelper.guestBoxName)) {
+            await HiveHelper.openBoxes();
+          }
+          
+          if (Hive.isBoxOpen(HiveHelper.guestBoxName)) {
+            final guestExpenses = HiveHelper.getGuestExpenses();
+            for (var expenseData in guestExpenses) {
+              try {
+                // getGuestExpenses already returns Map<String, dynamic>
+                final expense = ExpenseModel.fromJson(expenseData);
+                if (expense.id != null && expense.id!.isNotEmpty) {
+                  expenses.add(expense);
+                }
+              } catch (e) {
+                // Skip invalid expenses
+                continue;
               }
-            } catch (e) {
-              continue;
             }
           }
         } catch (e) {
@@ -163,25 +197,44 @@ class ExpenseRepository {
 
         final cloudExpenses = snapshot.docs.map((doc) {
           final data = doc.data();
-          data['id'] = doc.id;
+          // Use document ID as the expense ID if not present in data
+          if (data['id'] == null || data['id'].toString().isEmpty) {
+            data['id'] = doc.id;
+          }
           return ExpenseModel.fromJson(data);
         }).toList();
 
+        // Merge cloud expenses with local expenses, avoiding duplicates
         for (var cloudExpense in cloudExpenses) {
-          if (!expenses.any((e) => e.id == cloudExpense.id)) {
+          // Check if expense with same ID already exists
+          final existingIndex = expenses.indexWhere((e) => 
+            e.id != null && 
+            cloudExpense.id != null && 
+            e.id == cloudExpense.id
+          );
+          
+          if (existingIndex >= 0) {
+            // Update existing expense with cloud data (cloud is source of truth)
+            expenses[existingIndex] = cloudExpense;
+          } else {
+            // Add new expense from cloud
             expenses.add(cloudExpense);
-            // Also save to local
-            try {
-              await saveExpenseLocally(cloudExpense);
-            } catch (e) {
-              // Ignore local save errors
-            }
+          }
+          
+          // Also save to local to keep in sync
+          try {
+            await saveExpenseLocally(cloudExpense);
+          } catch (e) {
+            // Ignore local save errors
           }
         }
       }
     } catch (e) {
       // Return local expenses even if cloud fails
     }
+
+    // Sort expenses by date (newest first)
+    expenses.sort((a, b) => b.date.compareTo(a.date));
 
     return expenses;
   }
